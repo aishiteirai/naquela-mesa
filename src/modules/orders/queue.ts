@@ -2,10 +2,12 @@ import { and, asc, count, desc, eq, gte, inArray, max, notInArray, or, sql } fro
 import { db } from "@/shared/db/client";
 import { DomainError } from "@/shared/errors";
 import { describeLine } from "./pricing";
+import { refundOrderPayment } from "./online-payment";
 import { orderItemOptions, orderItems, orders, orderStatusEvents } from "./schema";
 import { loadPlacedOrder, type PlacedOrder } from "./service";
 import { canTransition, FINAL_STATUSES } from "./status";
-import type { Fulfillment, OrderAddress, OrderStatus, PaymentMethod } from "./types";
+import type { Fulfillment, OrderAddress, OrderStatus, PaymentMethod, PaymentStatus } from "./types";
+import { visibleToStore } from "./visibility";
 
 export type QueueOrder = {
   id: string;
@@ -17,6 +19,7 @@ export type QueueOrder = {
   address: OrderAddress | null;
   tableLabel: string | null;
   paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
   changeForCents: number | null;
   notes: string | null;
   cancelReason: string | null;
@@ -39,7 +42,7 @@ export async function listQueue(storeId: string, now: Date = new Date(), limit: 
   const newestFirst = await db
     .select()
     .from(orders)
-    .where(and(eq(orders.storeId, storeId), or(notInArray(orders.status, FINAL), gte(orders.createdAt, since))))
+    .where(and(eq(orders.storeId, storeId), visibleToStore(), or(notInArray(orders.status, FINAL), gte(orders.createdAt, since))))
     .orderBy(desc(orders.createdAt))
     .limit(limit);
   return hydrateOrders(newestFirst.reverse());
@@ -76,6 +79,7 @@ export async function hydrateOrders(rows: OrderRow[]): Promise<QueueOrder[]> {
     address: row.address,
     tableLabel: row.tableLabel,
     paymentMethod: row.paymentMethod,
+    paymentStatus: row.paymentStatus,
     changeForCents: row.changeForCents,
     notes: row.notes,
     cancelReason: row.cancelReason,
@@ -83,7 +87,8 @@ export async function hydrateOrders(rows: OrderRow[]): Promise<QueueOrder[]> {
     deliveryFeeCents: row.deliveryFeeCents,
     totalCents: row.totalCents,
     publicToken: row.publicToken,
-    createdAt: row.createdAt.toISOString(),
+    // Pago online: o pedido chega à loja quando o pagamento é aprovado; o tempo do card conta daí.
+    createdAt: (row.paidAt ?? row.createdAt).toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     items: items
       .filter((item) => item.orderId === row.id)
@@ -107,7 +112,7 @@ export async function getQueueVersion(storeId: string): Promise<{ version: strin
       received: sql<number>`count(*) filter (where ${orders.status} = 'received')`.mapWith(Number),
     })
     .from(orders)
-    .where(eq(orders.storeId, storeId));
+    .where(and(eq(orders.storeId, storeId), visibleToStore()));
   return {
     version: `${row?.total ?? 0}:${row?.lastUpdate?.getTime() ?? 0}`,
     received: row?.received ?? 0,
@@ -132,11 +137,21 @@ export async function transitionOrder(
     if (cancelReason.length > 200) throw invalid("cancelReason", "motivo muito longo");
   }
 
+  if (to === "cancelled") {
+    // Pago online: estorna antes de cancelar; se o estorno falhar, o pedido continua como está (D7).
+    const [paid] = await db
+      .select({ paymentStatus: orders.paymentStatus, status: orders.status, fulfillment: orders.fulfillment })
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId)))
+      .limit(1);
+    if (paid?.paymentStatus === "approved" && canTransition(paid.fulfillment, paid.status, to)) await refundOrderPayment(orderId);
+  }
+
   await db.transaction(async (tx) => {
     const [current] = await tx
       .select({ status: orders.status, fulfillment: orders.fulfillment })
       .from(orders)
-      .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId)))
+      .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId), visibleToStore()))
       .limit(1);
     if (!current) throw new DomainError("NOT_FOUND");
     if (!canTransition(current.fulfillment, current.status, to)) {
@@ -162,7 +177,7 @@ export async function getStoreOrder(
   const [row] = await db
     .select({ status: orders.status, cancelReason: orders.cancelReason, createdAt: orders.createdAt })
     .from(orders)
-    .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId)))
+    .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId), visibleToStore()))
     .limit(1);
   if (!row) throw new DomainError("NOT_FOUND");
   const placed = await loadPlacedOrder(orderId);

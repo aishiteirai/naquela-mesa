@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, doublePrecision, index, integer, jsonb, pgTable, primaryKey, smallint, text, time, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, doublePrecision, index, integer, jsonb, pgTable, primaryKey, smallint, text, time, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { user } from "../auth/schema";
 import type { StoreFeatures, StorePaymentMethods, StoreRules, StoreTheme } from "./settings";
 
@@ -20,6 +20,8 @@ export const stores = pgTable("stores", {
   rules: jsonb("rules").$type<StoreRules>().notNull(),
   paymentMethods: jsonb("payment_methods").$type<StorePaymentMethods>().notNull(),
   manualStatus: text("manual_status", { enum: ["auto", "force_open", "force_closed"] }).notNull().default("auto"),
+  // Só o super admin altera: libera o pagamento online (Mercado Pago) para esta loja.
+  onlinePaymentsAllowed: boolean("online_payments_allowed").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

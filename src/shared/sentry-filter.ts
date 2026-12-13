@@ -15,13 +15,18 @@ const REDACTED = "[removido]";
 const QUERY_PARAMS = /\nparams: [\s\S]*$/;
 const KEY_VALUES = /Key \(([^)]*)\)=\([^)]*\)/g;
 const URL_TOKENS = /\/(convite|pedido)\/[A-Za-z0-9_-]{20,}/g;
+// Tokens do Mercado Pago (APP_USR-…, TG-…) e cabeçalhos Bearer.
+const BEARER = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const MP_TOKENS = /\b(APP_USR|TG|TEST)-[A-Za-z0-9-]{8,}/g;
 
 /** Tira dados pessoais e tokens de um texto que vai para o Sentry. */
 export function scrubText(text: string): string {
   return text
     .replace(QUERY_PARAMS, `\nparams: ${REDACTED}`)
     .replace(KEY_VALUES, `Key ($1)=(${REDACTED})`)
-    .replace(URL_TOKENS, "/$1/[token]");
+    .replace(URL_TOKENS, "/$1/[token]")
+    .replace(BEARER, `Bearer ${REDACTED}`)
+    .replace(MP_TOKENS, `$1-${REDACTED}`);
 }
 
 type ScrubbableEvent = {

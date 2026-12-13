@@ -3,6 +3,7 @@ import { db } from "@/shared/db/client";
 import { hydrateOrders, type QueueOrder } from "./queue";
 import { orders } from "./schema";
 import type { Fulfillment, OrderStatus } from "./types";
+import { visibleToStore } from "./visibility";
 
 export const HISTORY_PAGE_SIZE = 50;
 
@@ -45,6 +46,7 @@ export async function listOrderHistory(storeId: string, filter: OrderHistoryFilt
   const pageSize = filter.pageSize ?? HISTORY_PAGE_SIZE;
   const where = and(
     eq(orders.storeId, storeId),
+    visibleToStore(),
     gte(orders.createdAt, filter.start),
     lt(orders.createdAt, filter.end),
     filter.status ? eq(orders.status, filter.status) : undefined,

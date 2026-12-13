@@ -91,4 +91,30 @@ describe("parseEnv", () => {
     expect(parseEnv({ ...valid, VERCEL_ENV: "preview" }).DATABASE_POOL_MAX).toBe(3);
     expect(parseEnv({ ...valid, VERCEL_ENV: "preview", DATABASE_POOL_MAX: "7" }).DATABASE_POOL_MAX).toBe(7);
   });
+
+  it("pagamento online: exige credenciais com PAYMENTS_ENABLED e chave de 32 bytes", () => {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const payments = { ...valid, PAYMENTS_ENABLED: "1", MP_CLIENT_ID: "123", MP_CLIENT_SECRET: "segredo", PAYMENT_TOKEN_KEY: key };
+    expect(parseEnv(payments).PAYMENTS_ENABLED).toBe("1");
+    // Desligado, nada é exigido.
+    expect(parseEnv(valid).PAYMENTS_ENABLED).toBeUndefined();
+
+    const noSecret: Record<string, string> = { ...payments };
+    delete noSecret.MP_CLIENT_SECRET;
+    expect(() => parseEnv(noSecret)).toThrow(/MP_CLIENT_SECRET/);
+    expect(() => parseEnv({ ...payments, PAYMENT_TOKEN_KEY: Buffer.alloc(16).toString("base64") })).toThrow(/PAYMENT_TOKEN_KEY/);
+  });
+
+  it("Mercado Pago falso só fora de produção", () => {
+    expect(parseEnv({ ...valid, MP_API_BASE_URL: "http://localhost:3999" }).MP_API_BASE_URL).toBe("http://localhost:3999");
+    const production = {
+      ...valid,
+      VERCEL_ENV: "production",
+      UPSTASH_REDIS_REST_URL: "https://x.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "token",
+      BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_x",
+    };
+    expect(() => parseEnv({ ...production, MP_API_BASE_URL: "http://localhost:3999" })).toThrow(/MP_API_BASE_URL/);
+    expect(() => parseEnv({ ...production, MP_AUTH_BASE_URL: "http://localhost:3999" })).toThrow(/MP_AUTH_BASE_URL/);
+  });
 });

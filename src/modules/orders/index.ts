@@ -18,3 +18,17 @@ export { getQueueVersion, getStoreOrder, listQueue, transitionOrder, type QueueO
 export { getStoreMetrics, type StoreMetrics } from "./metrics";
 export { HISTORY_PAGE_SIZE, listOrderHistory, type OrderHistoryFilter, type OrderHistoryPage } from "./history";
 export { importOrderHistory, type HistoricalOrder } from "./history-import";
+export {
+  expireOverdue,
+  getOrderPaymentView,
+  handlePaymentNotification,
+  PAYMENT_WINDOW_MS,
+  refundOrderPayment,
+  startCardPayment,
+  startPixPayment,
+  syncOrderPayment,
+  type CardData,
+  type CardResult,
+  type OrderPaymentView,
+  type PixView,
+} from "./online-payment";

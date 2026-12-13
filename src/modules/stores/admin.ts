@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { getUserEmails } from "@/modules/auth";
 import { db } from "@/shared/db/client";
+import { DomainError } from "@/shared/errors";
 import { storeInvites, storeMembers, stores } from "./schema";
 
 export type AdminStoreRow = {
@@ -57,4 +58,15 @@ export async function getStoreOwnerUserId(storeId: string): Promise<string | nul
     .orderBy(asc(storeMembers.createdAt))
     .limit(1);
   return row?.userId ?? null;
+}
+
+/** Liberação do super admin (D12). Devolve o slug para o chamador invalidar o cache do cardápio. */
+export async function setOnlinePaymentsAllowed(storeId: string, allowed: boolean): Promise<{ slug: string; name: string }> {
+  const [row] = await db
+    .update(stores)
+    .set({ onlinePaymentsAllowed: allowed, updatedAt: sql`now()` })
+    .where(eq(stores.id, storeId))
+    .returning({ slug: stores.slug, name: stores.name });
+  if (!row) throw new DomainError("NOT_FOUND");
+  return row;
 }

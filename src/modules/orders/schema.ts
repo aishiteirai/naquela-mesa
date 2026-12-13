@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { PAYMENT_PROVIDERS } from "../payments/schema";
 import { user } from "../auth/schema";
 import { stores } from "../stores/schema";
-import { FULFILLMENTS, ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_METHODS, type OrderAddress } from "./types";
+import { FULFILLMENTS, ORDER_CHANNELS, ORDER_STATUSES, PAYMENT_METHODS, PAYMENT_STATUSES, type OrderAddress } from "./types";
 
 /** Último número de pedido emitido por loja (incremento atômico via upsert). */
 export const orderCounters = pgTable("order_counters", {
@@ -30,6 +31,9 @@ export const orders = pgTable(
     address: jsonb("address").$type<OrderAddress>(),
     tableLabel: text("table_label"),
     paymentMethod: text("payment_method", { enum: PAYMENT_METHODS }).notNull(),
+    paymentStatus: text("payment_status", { enum: PAYMENT_STATUSES }).notNull().default("not_required"),
+    paymentDueAt: timestamp("payment_due_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
     changeForCents: integer("change_for_cents"),
     notes: text("notes"),
     cancelReason: text("cancel_reason"),
@@ -44,6 +48,7 @@ export const orders = pgTable(
     index("orders_store_created_at_idx").on(t.storeId, t.createdAt),
     index("orders_store_updated_at_idx").on(t.storeId, t.updatedAt),
     index("orders_store_status_idx").on(t.storeId, t.status),
+    index("orders_pending_payment_idx").on(t.paymentDueAt).where(sql`${t.paymentStatus} = 'pending'`),
     uniqueIndex("orders_store_number_idx").on(t.storeId, t.number),
     uniqueIndex("orders_store_idempotency_idx").on(t.storeId, t.idempotencyKey),
     check(
@@ -105,4 +110,33 @@ export const orderStatusEvents = pgTable(
     byUserId: text("by_user_id").references(() => user.id, { onDelete: "set null" }),
   },
   (t) => [index("order_status_events_order_id_idx").on(t.orderId)],
+);
+
+export const PAYMENT_ATTEMPT_METHODS = ["pix", "card"] as const;
+
+/** Uma linha por tentativa de pagamento de um pedido (Pix gerado ou cartão enviado). */
+export const orderPayments = pgTable(
+  "order_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: PAYMENT_PROVIDERS }).notNull().default("mercadopago"),
+    providerPaymentId: text("provider_payment_id").notNull().unique(),
+    method: text("method", { enum: PAYMENT_ATTEMPT_METHODS }).notNull(),
+    /** Status bruto do Mercado Pago (pending, approved, in_process, rejected, cancelled, refunded...). */
+    status: text("status").notNull(),
+    statusDetail: text("status_detail"),
+    amountCents: integer("amount_cents").notNull(),
+    cardLastFour: text("card_last_four"),
+    pixQrCode: text("pix_qr_code"),
+    pixQrCodeBase64: text("pix_qr_code_base64"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    idempotencyKey: uuid("idempotency_key").notNull().unique(),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("order_payments_order_id_idx").on(t.orderId), check("order_payments_amount_check", sql`${t.amountCents} > 0`)],
 );

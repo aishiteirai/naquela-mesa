@@ -75,6 +75,7 @@ async function loadStore(condition: SQL): Promise<Store | null> {
     rules: parseOrDefault(storeRulesSchema, row.rules, "rules"),
     paymentMethods: parseOrDefault(storePaymentMethodsSchema, row.paymentMethods, "paymentMethods"),
     manualStatus: row.manualStatus,
+    onlinePaymentsAllowed: row.onlinePaymentsAllowed,
     // Postgres devolve "HH:MM:SS"; o domínio usa "HH:MM".
     hours: hours.map((hour) => ({
       weekday: hour.weekday,

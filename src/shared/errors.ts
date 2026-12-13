@@ -13,6 +13,10 @@ export const DOMAIN_ERROR_CODES = [
   "PAYMENT_DISABLED",
   "INVALID_TRANSITION",
   "RATE_LIMITED",
+  // Pagamento online: cartão recusado (details.message), Mercado Pago indisponível e estorno que falhou.
+  "PAYMENT_FAILED",
+  "PAYMENT_UNAVAILABLE",
+  "REFUND_FAILED",
 ] as const;
 
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[number];

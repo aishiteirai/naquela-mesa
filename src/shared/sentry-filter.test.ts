@@ -34,6 +34,13 @@ describe("scrubText", () => {
     expect(scrubText("/pizzaria/pedido/abcDEF123_-abcDEF123_-abcDEF123_-abcDEF12?x=1")).toBe("/pizzaria/pedido/[token]?x=1");
   });
 
+  it("remove tokens do Mercado Pago e cabeçalhos Bearer", () => {
+    const text = scrubText("401 Authorization: Bearer APP_USR-1234567890-abcdef refresh TG-abcdef123456");
+    expect(text).not.toContain("1234567890");
+    expect(text).not.toContain("abcdef123456");
+    expect(text).toContain("Bearer [removido]");
+  });
+
   it("não mexe em texto comum", () => {
     expect(scrubText("TypeError: x is undefined")).toBe("TypeError: x is undefined");
   });

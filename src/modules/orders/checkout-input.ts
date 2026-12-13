@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FULFILLMENTS, MAX_ORDER_CENTS, PAYMENT_METHODS } from "./types";
+import { FULFILLMENTS, isOnlinePayment, MAX_ORDER_CENTS, PAYMENT_METHODS } from "./types";
 
 const optionalText = (max: number) =>
   z
@@ -47,6 +47,13 @@ export const checkoutInputSchema = z
     payment: z.object({
       method: z.enum(PAYMENT_METHODS),
       changeForCents: z.number().int().positive().max(MAX_ORDER_CENTS).nullable(),
+      // Só no pagamento online: o Mercado Pago exige o e-mail de quem paga (D8).
+      email: z
+        .string()
+        .trim()
+        .max(120)
+        .nullish()
+        .transform((value) => value || null),
     }),
     notes: optionalText(300),
     expectedTotalCents: z.number().int().nonnegative().max(MAX_ORDER_CENTS).nullable(),
@@ -60,6 +67,10 @@ export const checkoutInputSchema = z
     }
     if (input.payment.method !== "cash" && input.payment.changeForCents !== null) {
       ctx.addIssue({ code: "custom", message: "troco só para pagamento em dinheiro", path: ["payment", "changeForCents"] });
+    }
+    if (isOnlinePayment(input.payment.method)) {
+      if (!input.payment.email) ctx.addIssue({ code: "custom", message: "informe seu e-mail", path: ["payment", "email"] });
+      else if (!z.email().safeParse(input.payment.email).success) ctx.addIssue({ code: "custom", message: "e-mail inválido", path: ["payment", "email"] });
     }
   });
 

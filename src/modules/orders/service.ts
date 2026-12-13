@@ -10,6 +10,8 @@ import {
   type DeliveryZone,
   type Store,
 } from "@/modules/stores";
+import { getOnlinePaymentOptions, type OnlinePaymentOptions } from "@/modules/payments";
+import { paymentDueAt } from "./online-payment";
 import { db } from "@/shared/db/client";
 import { isUniqueViolation } from "@/shared/db/errors";
 import { DomainError } from "@/shared/errors";
@@ -19,12 +21,14 @@ import { normalizeBrazilPhone } from "./phone";
 import { describeLine, priceCart, type PricedLine } from "./pricing";
 import { orderCounters, orderItemOptions, orderItems, orders, orderStatusEvents } from "./schema";
 import {
+  isOnlinePayment,
   MAX_ORDER_CENTS,
   type Fulfillment,
   type OrderAddress,
   type OrderChannel,
   type OrderStatus,
   type PaymentMethod,
+  type PaymentStatus,
 } from "./types";
 
 export type OrderQuote = { lines: PricedLine[]; subtotalCents: number; deliveryFeeCents: number; totalCents: number };
@@ -51,6 +55,7 @@ export type PlacedOrder = {
 };
 
 export type OrderTracking = {
+  orderId: string;
   number: number;
   status: OrderStatus;
   fulfillment: Fulfillment;
@@ -61,6 +66,7 @@ export type OrderTracking = {
   deliveryFeeCents: number;
   totalCents: number;
   paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
   cancelReason: string | null;
   store: StoreRef & { timezone: string; logoUrl: string | null; theme: Store["theme"] };
 };
@@ -87,7 +93,7 @@ function normalizeNeighborhood(value: string): string {
   return value.trim().toLocaleLowerCase("pt-BR");
 }
 
-function assertOperation(store: Store, input: ParsedCheckout, now: Date): void {
+function assertOperation(store: Store, online: OnlinePaymentOptions, input: ParsedCheckout, now: Date): void {
   const fulfillmentEnabled: Record<Fulfillment, boolean> = {
     delivery: store.features.delivery,
     pickup: store.features.pickup,
@@ -95,15 +101,19 @@ function assertOperation(store: Store, input: ParsedCheckout, now: Date): void {
   };
   if (!fulfillmentEnabled[input.fulfillment]) throw new DomainError("FULFILLMENT_DISABLED", { fulfillment: input.fulfillment });
 
-  // Retirada paga no balcão: o cliente não escolhe forma de pagamento.
-  if ((input.fulfillment === "pickup") !== (input.payment.method === "on_pickup")) {
+  // Retirada paga no balcão (ou já pagou pelo site); "pagar na retirada" só existe na retirada.
+  const onPickup = input.payment.method === "on_pickup";
+  if (input.fulfillment === "pickup" ? !onPickup && !isOnlinePayment(input.payment.method) : onPickup) {
     throw new DomainError("PAYMENT_DISABLED", { method: input.payment.method });
   }
   const paymentEnabled: Record<PaymentMethod, boolean> = {
     cash: store.paymentMethods.cash,
     card_on_delivery: store.paymentMethods.cardOnDelivery,
-    pix: store.paymentMethods.pixKey !== null,
+    // Com Pix online ligado, o Pix pela chave sai do cardápio (D11).
+    pix: store.paymentMethods.pixKey !== null && !online.pix,
     on_pickup: true,
+    pix_online: online.pix,
+    card_online: online.card,
   };
   if (!paymentEnabled[input.payment.method]) throw new DomainError("PAYMENT_DISABLED", { method: input.payment.method });
 
@@ -122,8 +132,15 @@ function deliveryFee(store: Store, zones: DeliveryZone[], input: ParsedCheckout)
   return zone.feeCents;
 }
 
-function computeQuote(store: Store, menu: Menu, zones: DeliveryZone[], input: ParsedCheckout, now: Date): OrderQuote {
-  assertOperation(store, input, now);
+function computeQuote(
+  store: Store,
+  online: OnlinePaymentOptions,
+  menu: Menu,
+  zones: DeliveryZone[],
+  input: ParsedCheckout,
+  now: Date,
+): OrderQuote {
+  assertOperation(store, online, input, now);
   const { lines, subtotalCents } = priceCart(
     {
       menu,
@@ -147,8 +164,8 @@ function computeQuote(store: Store, menu: Menu, zones: DeliveryZone[], input: Pa
 }
 
 async function quoteFor(store: Store, input: ParsedCheckout, now: Date): Promise<OrderQuote> {
-  const [menu, zones] = await Promise.all([getMenu(store.id), getDeliveryZones(store.id)]);
-  return computeQuote(store, menu, zones, input, now);
+  const [menu, zones, online] = await Promise.all([getMenu(store.id), getDeliveryZones(store.id), getOnlinePaymentOptions(store)]);
+  return computeQuote(store, online, menu, zones, input, now);
 }
 
 function assertPhone(input: ParsedCheckout): string {
@@ -299,6 +316,8 @@ export async function createOrder(
           address: input.fulfillment === "delivery" ? input.address : null,
           tableLabel: input.fulfillment === "dine_in" ? input.tableLabel : null,
           paymentMethod: input.payment.method,
+          // Pago online: fica invisível para a loja até o Mercado Pago aprovar (D4).
+          ...(isOnlinePayment(input.payment.method) ? { paymentStatus: "pending" as const, paymentDueAt: paymentDueAt(now) } : {}),
           changeForCents: input.payment.method === "cash" ? input.payment.changeForCents : null,
           notes: input.notes,
           subtotalCents: quote.subtotalCents,
@@ -332,6 +351,7 @@ export async function getOrderTracking(publicToken: string): Promise<OrderTracki
   const lines = await loadLines(order.id);
 
   return {
+    orderId: order.id,
     number: order.number,
     status: order.status,
     fulfillment: order.fulfillment,
@@ -347,6 +367,7 @@ export async function getOrderTracking(publicToken: string): Promise<OrderTracki
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,
     paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
     cancelReason: order.cancelReason,
     store: { slug: store.slug, name: store.name, whatsappPhone: store.whatsappPhone, timezone: store.timezone, logoUrl: store.logoUrl, theme: store.theme },
   };

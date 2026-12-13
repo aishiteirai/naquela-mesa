@@ -19,5 +19,6 @@ export type Store = {
   rules: StoreRules;
   paymentMethods: StorePaymentMethods;
   manualStatus: ManualStatus;
+  onlinePaymentsAllowed: boolean;
   hours: StoreHour[];
 };

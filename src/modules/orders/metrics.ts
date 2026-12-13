@@ -3,6 +3,7 @@ import { db } from "@/shared/db/client";
 import { rankProducts, type RankedProduct } from "./ranking";
 import { orderItems, orders } from "./schema";
 import type { Fulfillment, OrderChannel } from "./types";
+import { visibleToStore } from "./visibility";
 
 export type StoreMetrics = {
   revenueCents: number;
@@ -19,7 +20,7 @@ const revenue = sql<number>`coalesce(sum(${orders.totalCents}), 0)`.mapWith(Numb
 
 /** Indicadores do período (spec §7): tudo exceto cancelados; cancelados só no contador próprio. */
 export async function getStoreMetrics(storeId: string, range: { start: Date; end: Date }, timeZone: string): Promise<StoreMetrics> {
-  const inRange = and(eq(orders.storeId, storeId), gte(orders.createdAt, range.start), lt(orders.createdAt, range.end));
+  const inRange = and(eq(orders.storeId, storeId), visibleToStore(), gte(orders.createdAt, range.start), lt(orders.createdAt, range.end));
   const valid = and(inRange, ne(orders.status, "cancelled"));
   // GROUP BY 1: o fuso vira parâmetro, e repetir a expressão no GROUP BY criaria outro parâmetro ($n) que o Postgres recusa.
   const localHour = sql<number>`extract(hour from ${orders.createdAt} at time zone ${timeZone})::int`.mapWith(Number);

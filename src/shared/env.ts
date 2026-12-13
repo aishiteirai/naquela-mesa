@@ -19,12 +19,29 @@ const envSchema = z
     UPSTASH_REDIS_REST_TOKEN: optionalText,
     BLOB_READ_WRITE_TOKEN: optionalText,
     BLOB_STORE_ID: optionalText,
+    // Pagamento online (Mercado Pago). Desligado sem PAYMENTS_ENABLED=1; com ele, a liberação ainda é por loja.
+    PAYMENTS_ENABLED: z.literal("1").optional(),
+    MP_CLIENT_ID: optionalText,
+    MP_CLIENT_SECRET: optionalText,
+    MP_WEBHOOK_SECRET: optionalText,
+    PAYMENT_TOKEN_KEY: z
+      .string()
+      .optional()
+      .refine((value) => value === undefined || Buffer.from(value, "base64").length === 32, "precisa ter 32 bytes em base64 (openssl rand -base64 32)"),
+    // Só fora de produção: aponta para o Mercado Pago falso do E2E.
+    MP_API_BASE_URL: z.url().optional(),
+    MP_AUTH_BASE_URL: z.url().optional(),
   })
   .transform((env) => ({ ...env, DATABASE_POOL_MAX: env.DATABASE_POOL_MAX ?? (env.VERCEL_ENV ? 3 : 10) }))
   .superRefine((env, ctx) => {
     if (Boolean(env.UPSTASH_REDIS_REST_URL) !== Boolean(env.UPSTASH_REDIS_REST_TOKEN)) {
       const missing = env.UPSTASH_REDIS_REST_URL ? "UPSTASH_REDIS_REST_TOKEN" : "UPSTASH_REDIS_REST_URL";
       ctx.addIssue({ code: "custom", path: [missing], message: "defina URL e token do Upstash juntos" });
+    }
+    if (env.PAYMENTS_ENABLED) {
+      for (const name of ["MP_CLIENT_ID", "MP_CLIENT_SECRET", "PAYMENT_TOKEN_KEY"] as const) {
+        if (!env[name]) ctx.addIssue({ code: "custom", path: [name], message: "obrigatória com PAYMENTS_ENABLED=1" });
+      }
     }
     if (env.VERCEL_ENV !== "production") return;
     // Em produção serverless, limitador em memória e disco local não funcionam: falha cedo.
@@ -33,6 +50,9 @@ const envSchema = z
       ctx.addIssue({ code: "custom", path: ["BLOB_READ_WRITE_TOKEN"], message: "obrigatória em produção (ou BLOB_STORE_ID, com o store conectado ao projeto)" });
     }
     if (env.E2E_DISABLE_RATE_LIMIT) ctx.addIssue({ code: "custom", path: ["E2E_DISABLE_RATE_LIMIT"], message: "proibida em produção" });
+    for (const name of ["MP_API_BASE_URL", "MP_AUTH_BASE_URL"] as const) {
+      if (env[name]) ctx.addIssue({ code: "custom", path: [name], message: "proibida em produção" });
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

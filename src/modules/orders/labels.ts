@@ -23,6 +23,8 @@ export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   card_on_delivery: "Cartão na entrega",
   pix: "Pix",
   on_pickup: "Pagar na retirada",
+  pix_online: "Pix pelo site",
+  card_online: "Cartão pelo site",
 };
 
 /** "Cartão na entrega" só faz sentido no delivery; na retirada e na mesa é a maquininha da loja. */
