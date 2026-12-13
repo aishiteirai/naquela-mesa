@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/shared/db/client";
 import { DomainError } from "@/shared/errors";
 import { getEnv } from "@/shared/env";
@@ -45,6 +45,16 @@ export async function getPaymentAccount(storeId: string): Promise<PaymentAccount
     .where(eq(storePaymentAccounts.storeId, storeId))
     .limit(1);
   return row ?? null;
+}
+
+/** Situação da conta Mercado Pago de várias lojas (tela do super admin). Loja sem conta fica fora do mapa. */
+export async function getPaymentAccountStatuses(storeIds: string[]): Promise<Map<string, PaymentAccountView["status"]>> {
+  if (storeIds.length === 0) return new Map();
+  const rows = await db
+    .select({ storeId: storePaymentAccounts.storeId, status: storePaymentAccounts.status })
+    .from(storePaymentAccounts)
+    .where(inArray(storePaymentAccounts.storeId, storeIds));
+  return new Map(rows.map((row) => [row.storeId, row.status]));
 }
 
 /**

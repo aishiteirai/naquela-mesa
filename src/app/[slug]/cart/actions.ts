@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { createOrder, formatOrderNumber, quoteOrder, type OrderQuote } from "@/modules/orders";
+import { createOrder, formatOrderNumber, isOnlinePayment, quoteOrder, startPixPayment, type OrderQuote } from "@/modules/orders";
 import { buildOrderMessage, waMeLink } from "@/modules/whatsapp";
 import { appUrl } from "@/shared/env";
 import { isDomainError } from "@/shared/errors";
@@ -11,7 +11,7 @@ import { toCheckoutError, type CheckoutError } from "./messages";
 
 export type QuoteResult = { ok: true; quote: OrderQuote } | { ok: false; error: CheckoutError };
 export type PlaceResult =
-  | { ok: true; placed: { numberLabel: string; trackingPath: string; whatsappUrl: string } }
+  | { ok: true; placed: { numberLabel: string; trackingPath: string; whatsappUrl: string; payOnline: boolean } }
   | { ok: false; error: CheckoutError };
 
 const BOT_ERROR: CheckoutError = { code: "VALIDATION", message: "Não foi possível processar o pedido.", fieldErrors: {} };
@@ -41,6 +41,13 @@ export async function placeOrderAction(slug: string, payload: unknown): Promise<
     if (phone) await enforceRateLimit(RATE_LIMITS.orderByPhone, phone);
     const order = await createOrder(slug, payload, "web");
     const trackingPath = `/${order.store.slug}/pedido/${order.publicToken}`;
+    const payOnline = isOnlinePayment(order.paymentMethod);
+    if (order.paymentMethod === "pix_online") {
+      // Gera o Pix já aqui; se o Mercado Pago falhar, a tela do pedido oferece gerar de novo.
+      await startPixPayment(order.orderId).catch((error: unknown) => {
+        if (!isDomainError(error)) throw error;
+      });
+    }
     const trackingUrl = new URL(trackingPath, appUrl()).toString();
     return {
       ok: true,
@@ -48,6 +55,7 @@ export async function placeOrderAction(slug: string, payload: unknown): Promise<
         numberLabel: formatOrderNumber(order.number),
         trackingPath,
         whatsappUrl: waMeLink(order.store.whatsappPhone, buildOrderMessage(order, trackingUrl)),
+        payOnline,
       },
     };
   } catch (error) {

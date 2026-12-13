@@ -10,12 +10,13 @@ export type AdminStoreRow = {
   name: string;
   createdAt: Date;
   ownerEmail: string | null;
+  onlinePaymentsAllowed: boolean;
   pendingInvite: { email: string; expiresAt: Date } | null;
 };
 
 export async function listStoresForAdmin(now: Date = new Date()): Promise<AdminStoreRow[]> {
   const rows = await db
-    .select({ id: stores.id, slug: stores.slug, name: stores.name, createdAt: stores.createdAt })
+    .select({ id: stores.id, slug: stores.slug, name: stores.name, createdAt: stores.createdAt, onlinePaymentsAllowed: stores.onlinePaymentsAllowed })
     .from(stores)
     .orderBy(desc(stores.createdAt));
   if (rows.length === 0) return [];

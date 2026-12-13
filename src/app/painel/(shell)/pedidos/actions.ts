@@ -16,6 +16,9 @@ async function transition(form: FormData, to: OrderStatus, cancelReason?: string
     await transitionOrder(store.id, orderId.data, to, { userId: user.id, cancelReason });
   } catch (error) {
     if (isDomainError(error) && error.code === "INVALID_TRANSITION") return STALE;
+    if (isDomainError(error) && error.code === "REFUND_FAILED") {
+      return { status: "error", message: "Não foi possível estornar o pagamento no Mercado Pago. O pedido não foi cancelado; tente de novo.", fieldErrors: {} };
+    }
     return actionError(error);
   }
   return success(to === "cancelled" ? "Pedido cancelado." : "Pedido atualizado.");

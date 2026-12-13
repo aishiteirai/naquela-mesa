@@ -3,6 +3,7 @@ export {
   disconnectPaymentAccount,
   getOnlinePaymentOptions,
   getPaymentAccount,
+  getPaymentAccountStatuses,
   NO_ONLINE_PAYMENTS,
   paymentsEnabled,
   accessTokenFor,

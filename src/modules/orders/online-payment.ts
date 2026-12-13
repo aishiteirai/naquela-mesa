@@ -3,9 +3,11 @@ import { and, desc, eq, lt, sql } from "drizzle-orm";
 import {
   accessTokenFor,
   attemptOutcome,
+  getOnlinePaymentOptions,
   markNeedsReconnect,
   mercadoPagoApi,
   MercadoPagoError,
+  paymentsEnabled,
   rejectionMessage,
   type AttemptOutcome,
   type ProviderPayment,
@@ -37,6 +39,7 @@ type PayableOrder = {
   paymentMethod: string;
   paymentStatus: string;
   paymentDueAt: Date | null;
+  payerEmail: string | null;
 };
 
 export type CardData = {
@@ -60,6 +63,11 @@ export type OrderPaymentView = {
   cardLastFour: string | null;
   lastFailure: string | null;
   dueAt: string | null;
+  /** Cartão em análise no Mercado Pago: nada a fazer além de esperar. */
+  inReview: boolean;
+  /** Chave pública para o Brick de cartão (só enquanto o cartão pode ser tentado). */
+  publicKey: string | null;
+  canSwitchToPix: boolean;
 };
 
 function notificationUrl(): string | null {
@@ -82,6 +90,7 @@ async function loadPayableOrder(orderId: string): Promise<PayableOrder> {
       paymentMethod: orders.paymentMethod,
       paymentStatus: orders.paymentStatus,
       paymentDueAt: orders.paymentDueAt,
+      payerEmail: orders.payerEmail,
     })
     .from(orders)
     .where(eq(orders.id, orderId))
@@ -143,9 +152,12 @@ function pixView(attempt: Attempt): PixView | null {
 }
 
 /** Gera o Pix do pedido (ou devolve o Pix ainda válido já gerado). */
-export async function startPixPayment(orderId: string, email: string, now: Date = new Date()): Promise<PixView> {
+export async function startPixPayment(orderId: string, now: Date = new Date()): Promise<PixView> {
   const order = await loadPayableOrder(orderId);
   assertOpenForPayment(order, now);
+  if (order.paymentMethod !== "pix_online") throw new DomainError("INVALID_TRANSITION", { reason: "not_pix" });
+  const email = order.payerEmail;
+  if (!email) throw new DomainError("VALIDATION", { issues: [{ path: "payment.email", message: "informe seu e-mail" }] });
 
   const [current] = await db
     .select()
@@ -170,6 +182,24 @@ export async function startPixPayment(orderId: string, email: string, now: Date 
   return view;
 }
 
+/** Cliente desiste do cartão e paga com Pix (se a loja aceitar Pix online). Devolve o Pix gerado. */
+export async function switchToPix(orderId: string, now: Date = new Date()): Promise<PixView> {
+  const order = await loadPayableOrder(orderId);
+  assertOpenForPayment(order, now);
+  if (order.paymentMethod === "card_online") {
+    const store = await getStoreById(order.storeId);
+    const online = store ? await getOnlinePaymentOptions(store) : null;
+    if (!online?.pix) throw new DomainError("PAYMENT_DISABLED", { method: "pix_online" });
+    const attempts = await db.select({ status: orderPayments.status }).from(orderPayments).where(eq(orderPayments.orderId, orderId));
+    if (attempts.some((attempt) => attemptOutcome(attempt.status) === "waiting")) throw new DomainError("INVALID_TRANSITION", { reason: "payment_in_review" });
+    await db
+      .update(orders)
+      .set({ paymentMethod: "pix_online", updatedAt: sql`now()` })
+      .where(and(eq(orders.id, orderId), eq(orders.paymentStatus, "pending")));
+  }
+  return startPixPayment(orderId, now);
+}
+
 /** Paga o pedido com o cartão tokenizado pelo Brick. Recusa não cancela o pedido: o cliente pode tentar de novo. */
 export async function startCardPayment(orderId: string, card: CardData, now: Date = new Date()): Promise<CardResult> {
   const order = await loadPayableOrder(orderId);
@@ -177,6 +207,10 @@ export async function startCardPayment(orderId: string, card: CardData, now: Dat
   const [repeated] = await db.select().from(orderPayments).where(eq(orderPayments.idempotencyKey, card.attemptKey)).limit(1);
   if (repeated) return cardResult(repeated);
   assertOpenForPayment(order, now);
+  if (order.paymentMethod !== "card_online") throw new DomainError("INVALID_TRANSITION", { reason: "not_card" });
+  // Cartão em análise: outra tentativa poderia cobrar duas vezes.
+  const attempts = await db.select({ status: orderPayments.status }).from(orderPayments).where(eq(orderPayments.orderId, orderId));
+  if (attempts.some((attempt) => attemptOutcome(attempt.status) === "waiting")) throw new DomainError("INVALID_TRANSITION", { reason: "payment_in_review" });
 
   const payment = await providerCall(order.storeId, (token) =>
     mercadoPagoApi().createPayment(
@@ -185,7 +219,7 @@ export async function startCardPayment(orderId: string, card: CardData, now: Dat
         kind: "card",
         amountCents: order.totalCents,
         description: description(order),
-        payer: { email: card.email, ...(card.identification ? { identification: card.identification } : {}) },
+        payer: { email: order.payerEmail ?? card.email, ...(card.identification ? { identification: card.identification } : {}) },
         externalReference: order.id,
         notificationUrl: notificationUrl(),
         token: card.token,
@@ -335,10 +369,41 @@ export async function expireOverdue(filter: { storeId?: string; orderId?: string
   return expired;
 }
 
+/**
+ * Arrumação preguiçosa chamada pelo painel (consulta de versão da fila): vence os atrasados e consulta
+ * os pendentes recentes, para o pedido aparecer mesmo sem webhook e com o cliente fora da tela.
+ */
+export async function reconcileStorePayments(storeId: string, now: Date = new Date()): Promise<void> {
+  if (!paymentsEnabled()) return;
+  await expireOverdue({ storeId }, now);
+  const pending = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), eq(orders.paymentStatus, "pending")))
+    .orderBy(desc(orders.createdAt))
+    .limit(10);
+  for (const { id } of pending) await syncOrderPayment(id, now);
+
+  // Estorno de pagamento atrasado que falhou antes: tenta de novo.
+  const unrefunded = await db
+    .select({ attempt: orderPayments })
+    .from(orderPayments)
+    .innerJoin(orders, eq(orders.id, orderPayments.orderId))
+    .where(and(eq(orders.storeId, storeId), eq(orders.paymentStatus, "expired"), eq(orderPayments.status, "approved")))
+    .limit(5);
+  for (const { attempt } of unrefunded) {
+    try {
+      await refundAttempt(attempt);
+    } catch (error) {
+      if (!(error instanceof DomainError && error.code === "REFUND_FAILED")) throw error;
+    }
+  }
+}
+
 /** Situação do pagamento para a tela de acompanhamento do cliente. */
 export async function getOrderPaymentView(orderId: string): Promise<OrderPaymentView> {
   const [order] = await db
-    .select({ paymentStatus: orders.paymentStatus, paymentMethod: orders.paymentMethod, paymentDueAt: orders.paymentDueAt })
+    .select({ storeId: orders.storeId, paymentStatus: orders.paymentStatus, paymentMethod: orders.paymentMethod, paymentDueAt: orders.paymentDueAt })
     .from(orders)
     .where(eq(orders.id, orderId))
     .limit(1);
@@ -351,16 +416,25 @@ export async function getOrderPaymentView(orderId: string): Promise<OrderPayment
     cardLastFour: null,
     lastFailure: null,
     dueAt: order.paymentDueAt?.toISOString() ?? null,
+    inReview: false,
+    publicKey: null,
+    canSwitchToPix: false,
   };
   if (!method) return base;
 
   const attempts = await db.select().from(orderPayments).where(eq(orderPayments.orderId, orderId)).orderBy(desc(orderPayments.createdAt));
   const latest = attempts[0];
   const paid = attempts.find((attempt) => attempt.status === "approved" || attempt.status === "refunded");
-  return {
+  const inReview = order.paymentStatus === "pending" && method === "card" && attempts.some((attempt) => attemptOutcome(attempt.status) === "waiting");
+  const view: OrderPaymentView = {
     ...base,
     pix: order.paymentStatus === "pending" && latest ? pixView(latest) : null,
     cardLastFour: (paid ?? latest)?.cardLastFour ?? null,
     lastFailure: latest && attemptOutcome(latest.status) === "failed" && latest.method === "card" ? rejectionMessage(latest.statusDetail) : null,
+    inReview,
   };
+  if (order.paymentStatus !== "pending" || method !== "card" || inReview) return view;
+  const store = await getStoreById(order.storeId);
+  const online = store ? await getOnlinePaymentOptions(store) : null;
+  return { ...view, publicKey: online?.card ? online.publicKey : null, canSwitchToPix: online?.pix ?? false };
 }

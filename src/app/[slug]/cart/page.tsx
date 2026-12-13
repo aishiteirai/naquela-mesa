@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { getOnlinePaymentOptions } from "@/modules/payments";
 import { formatOpenStatus, getOpenStatus, SLUG_PATTERN } from "@/modules/stores";
 import { CartProvider } from "@/app/[slug]/_components/cart-context";
 import { StoreShell } from "@/app/[slug]/_components/store-shell";
@@ -25,6 +26,8 @@ async function CheckoutContent({ params }: { params: Promise<{ slug: string }> }
   // Aberto/fechado depende da hora: calculado a cada requisição (os dados da loja continuam em cache).
   await connection();
   const status = getOpenStatus({ hours: store.hours, manualStatus: store.manualStatus, timeZone: store.timezone, now: new Date() });
+  // Pagamento online depende da conta Mercado Pago (pode cair a qualquer hora): fora do cache.
+  const online = await getOnlinePaymentOptions(store);
 
   return (
     <StoreShell theme={store.theme}>
@@ -36,6 +39,7 @@ async function CheckoutContent({ params }: { params: Promise<{ slug: string }> }
               address: store.address,
               features: { delivery: store.features.delivery, pickup: store.features.pickup, dineIn: store.features.dineIn },
               paymentMethods: store.paymentMethods,
+              online: { pix: online.pix, card: online.card },
               deliveryFee: store.rules.deliveryFee,
               minOrderCents: store.rules.minOrderCents,
               closedMessage: status.isOpen ? null : formatOpenStatus(status),

@@ -15,7 +15,7 @@ import { useQueueNotice } from "./queue-notice";
 const safeCancel = withConnectionError(cancelOrderAction);
 
 /** Menu "⋯" do card; "Cancelar pedido" abre o diálogo com o motivo. */
-export function CancelForm({ orderId, orderLabel }: { orderId: string; orderLabel: string }) {
+export function CancelForm({ orderId, orderLabel, paidOnline = false }: { orderId: string; orderLabel: string; paidOnline?: boolean }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(async (prev: ActionState, form: FormData) => {
     const next = await safeCancel(prev, form);
@@ -54,7 +54,10 @@ export function CancelForm({ orderId, orderLabel }: { orderId: string; orderLabe
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Cancelar pedido {orderLabel}</DialogTitle>
-            <DialogDescription>O cliente verá o motivo no acompanhamento do pedido.</DialogDescription>
+            <DialogDescription>
+              O cliente verá o motivo no acompanhamento do pedido.
+              {paidOnline && " Este pedido foi pago online: o valor é estornado ao cliente pelo Mercado Pago ao cancelar."}
+            </DialogDescription>
           </DialogHeader>
           <ActionForm action={formAction} pending={pending} className="flex flex-col gap-3">
             <input type="hidden" name="orderId" value={orderId} />

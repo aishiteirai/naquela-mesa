@@ -8,23 +8,54 @@ import { cache, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
+  expireOverdue,
   FULFILLMENT_LABELS,
   formatOrderNumber,
+  getOrderPaymentView,
   getOrderTracking,
   paymentLabel,
   statusLabel,
+  syncOrderPayment,
+  type OrderPaymentView,
 } from "@/modules/orders";
 import { buildContactMessage, waMeLink } from "@/modules/whatsapp";
 import { appUrl } from "@/shared/env";
+import { isDomainError } from "@/shared/errors";
 import { formatBRL } from "@/shared/money";
 import { StoreShell } from "@/app/[slug]/_components/store-shell";
 import { AutoRefresh } from "./_components/auto-refresh";
+import { OnlinePaymentPanel } from "./_components/online-payment-panel";
 import { OrderTimeline } from "./_components/order-timeline";
 
 const FINAL_STATUSES = new Set(["completed", "cancelled"]);
 
 // generateMetadata e a página leem o mesmo pedido: uma consulta só por requisição.
-const readOrder = cache((token: string) => getOrderTracking(token));
+// Pagamento pendente: consulta o Mercado Pago (no máximo a cada 10 s) e vence o pedido atrasado antes de mostrar.
+const readOrder = cache(async (token: string) => {
+  const order = await getOrderTracking(token);
+  if (order?.paymentStatus !== "pending") return order;
+  try {
+    await syncOrderPayment(order.orderId);
+    await expireOverdue({ orderId: order.orderId });
+  } catch (error) {
+    // Falha no Mercado Pago (ou estorno de pagamento atrasado) não derruba a tela; a próxima consulta tenta de novo.
+    if (!isDomainError(error)) throw error;
+  }
+  return getOrderTracking(token);
+});
+
+function paymentLine(payment: OrderPaymentView | null): string | null {
+  if (!payment?.method) return null;
+  if (payment.status === "approved") return payment.method === "pix" ? "Pago com Pix" : `Pago com cartão${payment.cardLastFour ? ` final ${payment.cardLastFour}` : ""}`;
+  if (payment.status === "refunded") return "Pagamento estornado";
+  if (payment.status === "expired") return "Pagamento não concluído";
+  return null;
+}
+
+function refreshInterval(payment: OrderPaymentView | null, finished: boolean): number | null {
+  if (payment?.status === "pending") return payment.method === "pix" || payment.inReview ? 3_000 : 15_000;
+  return finished ? null : 10_000;
+}
 
 const NO_INDEX = { index: false, follow: false } as const;
 
@@ -46,6 +77,11 @@ async function Tracking({
   const order = await readOrder(token);
   if (!order || order.store.slug !== slug) notFound();
 
+  const payment = order.paymentStatus === "not_required" ? null : await getOrderPaymentView(order.orderId);
+  const awaitingPayment = payment?.status === "pending";
+  const expired = payment?.status === "expired";
+  const interval = refreshInterval(payment, FINAL_STATUSES.has(order.status));
+  const paidLine = paymentLine(payment);
   const path = `/${slug}/pedido/${token}`;
   const contactUrl = waMeLink(
     order.store.whatsappPhone,
@@ -60,7 +96,7 @@ async function Tracking({
   return (
     <StoreShell theme={order.store.theme}>
       <main className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 py-6">
-        {!FINAL_STATUSES.has(order.status) && <AutoRefresh intervalMs={10_000} />}
+        {interval !== null && <AutoRefresh intervalMs={interval} />}
 
         <div className="flex items-center gap-3">
           <div className="size-10 shrink-0 overflow-hidden rounded-xl bg-primary">
@@ -84,10 +120,29 @@ async function Tracking({
           </p>
         </div>
 
-        <p data-testid="order-status" className="text-lg font-semibold">
-          {statusLabel(order.status, order.fulfillment)}
-        </p>
-        <OrderTimeline fulfillment={order.fulfillment} status={order.status} cancelReason={order.cancelReason} />
+        {awaitingPayment ? (
+          <>
+            <p data-testid="order-status" className="text-lg font-semibold">
+              Aguardando pagamento
+            </p>
+            <p className="text-sm text-muted-foreground">O pedido vai para a loja assim que o pagamento for confirmado.</p>
+            <OnlinePaymentPanel slug={slug} token={token} payment={payment} totalCents={order.totalCents} />
+          </>
+        ) : expired ? (
+          <>
+            <p data-testid="order-status" className="text-lg font-semibold">
+              Pagamento não concluído
+            </p>
+            <p className="text-sm text-muted-foreground">O prazo para pagar acabou e o pedido não foi enviado à loja. Faça o pedido de novo.</p>
+          </>
+        ) : (
+          <>
+            <p data-testid="order-status" className="text-lg font-semibold">
+              {statusLabel(order.status, order.fulfillment)}
+            </p>
+            <OrderTimeline fulfillment={order.fulfillment} status={order.status} cancelReason={order.cancelReason} />
+          </>
+        )}
 
         <Card>
           <CardContent className="flex flex-col gap-4">
@@ -121,6 +176,14 @@ async function Tracking({
               <dd className="text-right font-semibold">{formatBRL(order.totalCents)}</dd>
               <dt className="text-muted-foreground">Pagamento</dt>
               <dd className="text-right">{paymentLabel(order.paymentMethod, order.fulfillment)}</dd>
+              {paidLine && (
+                <>
+                  <dt className="text-muted-foreground">Situação</dt>
+                  <dd data-testid="payment-line" className="text-right">
+                    {paidLine}
+                  </dd>
+                </>
+              )}
             </dl>
           </CardContent>
         </Card>

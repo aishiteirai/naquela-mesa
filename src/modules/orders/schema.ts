@@ -34,6 +34,8 @@ export const orders = pgTable(
     paymentStatus: text("payment_status", { enum: PAYMENT_STATUSES }).notNull().default("not_required"),
     paymentDueAt: timestamp("payment_due_at", { withTimezone: true }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    /** E-mail do pagador (o Mercado Pago exige). Só em pedido pago online; nunca aparece no acompanhamento. */
+    payerEmail: text("payer_email"),
     changeForCents: integer("change_for_cents"),
     notes: text("notes"),
     cancelReason: text("cancel_reason"),

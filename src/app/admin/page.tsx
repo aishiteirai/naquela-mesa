@@ -7,11 +7,13 @@ import { ModeToggle } from "@/components/mode-toggle";
 import { AUDIT_LABELS, listAuditLogs } from "@/modules/audit";
 import { requireSuperAdmin } from "@/modules/auth";
 import { STORE_TEMPLATES, TEMPLATE_LABELS } from "@/modules/onboarding";
+import { getPaymentAccountStatuses, paymentsEnabled } from "@/modules/payments";
 import { listStoresForAdmin } from "@/modules/stores";
 import { SignOutButton } from "@/app/_components/sign-out-button";
 import { startSupportAction } from "./actions";
 import { CreateStoreForm } from "./_components/create-store-form";
 import { NewLinkDialog } from "./_components/new-link-dialog";
+import { OnlinePaymentsToggle } from "./_components/online-payments-toggle";
 
 const TIME_ZONE = "America/Sao_Paulo";
 const dateTime = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, dateStyle: "short", timeStyle: "short" });
@@ -45,6 +47,8 @@ async function AdminHeaderActions() {
 async function AdminContent() {
   await requireSuperAdmin();
   const [stores, logs] = await Promise.all([listStoresForAdmin(), listAuditLogs(20)]);
+  const payments = paymentsEnabled();
+  const accounts = payments ? await getPaymentAccountStatuses(stores.map((store) => store.id)) : new Map();
   const templates = STORE_TEMPLATES.map((value) => ({ value, label: TEMPLATE_LABELS[value] }));
 
   return (
@@ -64,6 +68,7 @@ async function AdminContent() {
                   <TableHead>Loja</TableHead>
                   <TableHead>Endereço</TableHead>
                   <TableHead>Dono</TableHead>
+                  {payments && <TableHead>Pagamento online</TableHead>}
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
@@ -90,6 +95,16 @@ async function AdminContent() {
                           )
                         )}
                       </TableCell>
+                      {payments && (
+                        <TableCell>
+                          <OnlinePaymentsToggle
+                            storeId={store.id}
+                            storeName={store.name}
+                            allowed={store.onlinePaymentsAllowed}
+                            account={accounts.get(store.id) ?? null}
+                          />
+                        </TableCell>
+                      )}
                       <TableCell>
                         <div className="flex flex-wrap justify-end gap-2">
                           <form action={startSupportAction}>

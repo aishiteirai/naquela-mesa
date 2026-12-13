@@ -61,6 +61,7 @@ function OrderDetail({ order }: { order: QueueOrder }) {
       {order.notes && <p className="italic">Obs. do pedido: {order.notes}</p>}
       <p className="text-muted-foreground">
         {paymentLabel(order.paymentMethod, order.fulfillment)}
+        {order.paymentStatus === "approved" ? " · pago" : order.paymentStatus === "refunded" ? " · estornado" : ""}
         {order.changeForCents ? ` · troco para ${formatBRL(order.changeForCents)}` : ""}
       </p>
       <p className="tabular-nums">

@@ -8,6 +8,14 @@ function plain(code: string, message: string): CheckoutError {
   return { code, message, fieldErrors: {} };
 }
 
+function paymentTransitionMessage(reason: string): string {
+  if (!reason) return "Não foi possível enviar o pedido. Tente de novo.";
+  if (reason === "payment_expired") return "O prazo para pagar acabou. Faça o pedido de novo.";
+  if (reason === "payment_in_review") return "O pagamento com cartão está em análise. Aguarde a resposta antes de tentar de novo.";
+  if (reason === "payment_not_pending") return "Este pedido não está mais aguardando pagamento.";
+  return "Não foi possível concluir o pagamento. Tente de novo.";
+}
+
 export function toCheckoutError(error: DomainError): CheckoutError {
   const details = error.details;
   switch (error.code) {
@@ -37,6 +45,12 @@ export function toCheckoutError(error: DomainError): CheckoutError {
       return plain(error.code, "Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente de novo.");
     case "NOT_FOUND":
       return plain(error.code, "Loja não encontrada.");
+    case "PAYMENT_FAILED":
+      return plain(error.code, String(details.message ?? "O pagamento foi recusado. Confira os dados ou escolha outra forma."));
+    case "PAYMENT_UNAVAILABLE":
+      return plain(error.code, "O pagamento online está fora do ar agora. Tente de novo em instantes ou escolha outra forma.");
+    case "INVALID_TRANSITION":
+      return plain(error.code, paymentTransitionMessage(String(details.reason ?? "")));
     case "VALIDATION": {
       const issues = (details.issues ?? []) as { path: string; message: string }[];
       return {

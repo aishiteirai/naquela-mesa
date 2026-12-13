@@ -24,8 +24,10 @@ import {
   getOrderPaymentView,
   handlePaymentNotification,
   PAYMENT_WINDOW_MS,
+  reconcileStorePayments,
   startCardPayment,
   startPixPayment,
+  switchToPix,
   syncOrderPayment,
 } from "./online-payment";
 
@@ -123,10 +125,10 @@ describe("pagamento online", () => {
     const placed = await createOrder(SLUG, checkout(productId, "pix_online"));
     expect((await orderRow(placed.orderId)).paymentStatus).toBe("pending");
 
-    const pix = await startPixPayment(placed.orderId, "ana@exemplo.com");
+    const pix = await startPixPayment(placed.orderId);
     expect(pix).toMatchObject({ amountCents: 2000, qrCode: expect.stringContaining("pix-") });
     // Segunda abertura reaproveita o mesmo Pix.
-    await expect(startPixPayment(placed.orderId, "ana@exemplo.com")).resolves.toEqual(pix);
+    await expect(startPixPayment(placed.orderId)).resolves.toEqual(pix);
     expect(fake.calls.createPayment).toBe(1);
 
     expect(await listQueue(storeId)).toHaveLength(0);
@@ -150,7 +152,7 @@ describe("pagamento online", () => {
     const { productId } = await setupStore();
     const placed = await createOrder(SLUG, checkout(productId, "pix_online"));
     const now = new Date();
-    await startPixPayment(placed.orderId, "ana@exemplo.com", now);
+    await startPixPayment(placed.orderId, now);
 
     await syncOrderPayment(placed.orderId, new Date(now.getTime() + 2000));
     expect(fake.calls.getPayment).toBe(0);
@@ -171,7 +173,7 @@ describe("pagamento online", () => {
     const refused = await startCardPayment(placed.orderId, card("refused"));
     expect(refused).toEqual({ outcome: "failed", message: expect.stringContaining("saldo") });
     expect((await orderRow(placed.orderId)).paymentStatus).toBe("pending");
-    await expect(getOrderPaymentView(placed.orderId)).resolves.toMatchObject({ status: "pending", lastFailure: expect.any(String) });
+    await expect(getOrderPaymentView(placed.orderId)).resolves.toMatchObject({ status: "pending", lastFailure: expect.any(String), publicKey: "APP_USR-public", canSwitchToPix: true, inReview: false });
 
     const key = randomUUID();
     await expect(startCardPayment(placed.orderId, card("approved", key))).resolves.toEqual({ outcome: "approved" });
@@ -183,14 +185,29 @@ describe("pagamento online", () => {
     await expect(startCardPayment(placed.orderId, card("approved"))).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
   });
 
+  it("cartão em análise bloqueia nova tentativa; cliente troca cartão recusado por Pix", async () => {
+    const { productId } = await setupStore();
+    const reviewing = await createOrder(SLUG, checkout(productId, "card_online"));
+    await expect(startCardPayment(reviewing.orderId, card("pending"))).resolves.toEqual({ outcome: "waiting" });
+    await expect(startCardPayment(reviewing.orderId, card("approved"))).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+
+    const refused = await createOrder(SLUG, checkout(productId, "card_online"));
+    await startCardPayment(refused.orderId, card("refused"));
+    const pix = await switchToPix(refused.orderId);
+    expect(pix.amountCents).toBe(2000);
+    expect(fake.last()!.body).toMatchObject({ kind: "pix", payer: { email: "ana@exemplo.com" } });
+    expect((await orderRow(refused.orderId)).paymentMethod).toBe("pix_online");
+    await expect(startCardPayment(refused.orderId, card("approved"))).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+  });
+
   it("vence pedido não pago, mas consulta uma última vez antes", async () => {
     const { storeId, productId } = await setupStore();
     const now = new Date();
     const paidLast = await createOrder(SLUG, checkout(productId, "pix_online"), "web", now);
     const unpaid = await createOrder(SLUG, checkout(productId, "pix_online"), "web", now);
-    await startPixPayment(paidLast.orderId, "ana@exemplo.com", now);
+    await startPixPayment(paidLast.orderId, now);
     const paidLastId = fake.last()!.id;
-    await startPixPayment(unpaid.orderId, "ana@exemplo.com", now);
+    await startPixPayment(unpaid.orderId, now);
     fake.approve(paidLastId);
 
     const after = new Date(now.getTime() + PAYMENT_WINDOW_MS + 1000);
@@ -198,7 +215,7 @@ describe("pagamento online", () => {
     expect((await orderRow(paidLast.orderId)).paymentStatus).toBe("approved");
     const expired = await orderRow(unpaid.orderId);
     expect(expired).toMatchObject({ paymentStatus: "expired", status: "cancelled", cancelReason: "Pagamento online não concluído a tempo" });
-    await expect(startPixPayment(unpaid.orderId, "ana@exemplo.com", after)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+    await expect(startPixPayment(unpaid.orderId, after)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
 
     // Vencido não entra na fila nem nas métricas.
     expect((await listQueue(storeId, after)).map((order) => order.id)).toEqual([paidLast.orderId]);
@@ -210,12 +227,17 @@ describe("pagamento online", () => {
     const { storeId, productId } = await setupStore();
     const now = new Date();
     const placed = await createOrder(SLUG, checkout(productId, "pix_online"), "web", now);
-    await startPixPayment(placed.orderId, "ana@exemplo.com", now);
+    await startPixPayment(placed.orderId, now);
     await expireOverdue({ orderId: placed.orderId }, new Date(now.getTime() + PAYMENT_WINDOW_MS + 1000));
 
     fake.approve(fake.last()!.id);
-    await handlePaymentNotification(fake.last()!.id);
-    expect(fake.calls.refund).toBe(1);
+    fake.state.failRefund = true;
+    await expect(handlePaymentNotification(fake.last()!.id)).rejects.toMatchObject({ code: "REFUND_FAILED" });
+    fake.state.failRefund = false;
+    await reconcileStorePayments(storeId);
+    await reconcileStorePayments(storeId);
+    expect(fake.calls.refund).toBe(2);
+    expect(fake.payments.get(fake.last()!.id)!.refunds).toBe(1);
     expect((await orderRow(placed.orderId)).paymentStatus).toBe("expired");
     expect(await listQueue(storeId)).toHaveLength(0);
   });
@@ -241,7 +263,7 @@ describe("pagamento online", () => {
     const { storeId, productId } = await setupStore();
     const placed = await createOrder(SLUG, checkout(productId, "pix_online"));
     fake.state.unauthorized = true;
-    await expect(startPixPayment(placed.orderId, "ana@exemplo.com")).rejects.toMatchObject({ code: "PAYMENT_UNAVAILABLE" });
+    await expect(startPixPayment(placed.orderId)).rejects.toMatchObject({ code: "PAYMENT_UNAVAILABLE" });
     await expect(getPaymentAccount(storeId)).resolves.toMatchObject({ status: "needs_reconnect" });
   });
 
@@ -249,7 +271,7 @@ describe("pagamento online", () => {
     const { storeId, productId } = await setupStore();
     await db.execute(sql`update store_payment_accounts set token_expires_at = now() + interval '1 day' where store_id = ${storeId}`);
     const placed = await createOrder(SLUG, checkout(productId, "pix_online"));
-    await startPixPayment(placed.orderId, "ana@exemplo.com");
+    await startPixPayment(placed.orderId);
     expect(fake.calls.refreshToken).toBe(1);
     const { rows } = await db.execute<{ token_expires_at: Date }>(sql`select token_expires_at from store_payment_accounts where store_id = ${storeId}`);
     expect(new Date(rows[0]!.token_expires_at).getTime()).toBeGreaterThan(Date.now() + 100 * 86_400_000);

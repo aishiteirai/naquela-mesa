@@ -85,6 +85,7 @@ async function Ticket({ params }: { params: Promise<{ id: string }> }) {
         {order.changeForCents ? ` · troco para ${formatBRL(order.changeForCents)}` : ""}
       </p>
       {change > 0 && <p className="font-bold">Levar troco: {formatBRL(change)}</p>}
+      {order.paymentStatus === "approved" && <p className="font-bold">PAGO ONLINE — não cobrar</p>}
       {order.notes && <p>Obs. do pedido: {order.notes}</p>}
     </div>
   );

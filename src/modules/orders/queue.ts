@@ -173,13 +173,13 @@ export async function transitionOrder(
 export async function getStoreOrder(
   storeId: string,
   orderId: string,
-): Promise<PlacedOrder & { status: OrderStatus; cancelReason: string | null; createdAt: string }> {
+): Promise<PlacedOrder & { status: OrderStatus; cancelReason: string | null; createdAt: string; paymentStatus: PaymentStatus }> {
   const [row] = await db
-    .select({ status: orders.status, cancelReason: orders.cancelReason, createdAt: orders.createdAt })
+    .select({ status: orders.status, cancelReason: orders.cancelReason, createdAt: orders.createdAt, paymentStatus: orders.paymentStatus })
     .from(orders)
     .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId), visibleToStore()))
     .limit(1);
   if (!row) throw new DomainError("NOT_FOUND");
   const placed = await loadPlacedOrder(orderId);
-  return { ...placed, status: row.status, cancelReason: row.cancelReason, createdAt: row.createdAt.toISOString() };
+  return { ...placed, status: row.status, cancelReason: row.cancelReason, createdAt: row.createdAt.toISOString(), paymentStatus: row.paymentStatus };
 }

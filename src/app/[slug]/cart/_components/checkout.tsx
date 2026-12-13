@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { OrderQuote } from "@/modules/orders";
-import { paymentLabel, type Fulfillment, type PaymentMethod, type PricingContext } from "@/modules/orders/client";
+import { isOnlinePayment, paymentLabel, type Fulfillment, type PaymentMethod, type PricingContext } from "@/modules/orders/client";
 import { formatBRL, parseBRLToCents } from "@/shared/money";
 import { uuid } from "@/shared/uuid";
 import { useCart } from "@/app/[slug]/_components/cart-context";
@@ -30,12 +30,20 @@ export type CheckoutStore = {
   address: string | null;
   features: { delivery: boolean; pickup: boolean; dineIn: boolean };
   paymentMethods: { cash: boolean; cardOnDelivery: boolean; pixKey: string | null };
+  /** Pix e cartão pelo site (Mercado Pago), já filtrados pela liberação da loja e pela conta conectada. */
+  online: { pix: boolean; card: boolean };
   deliveryFee: { strategy: "fixed"; fixedCents: number } | { strategy: "by_neighborhood" };
   minOrderCents: number;
   zones: { neighborhood: string; feeCents: number }[];
   pricing: PricingContext;
   closedMessage: string | null;
 };
+
+function confirmLabel(method: PaymentMethod, totalCents: number): string {
+  if (method === "pix_online") return `Gerar Pix de ${formatBRL(totalCents)}`;
+  if (method === "card_online") return `Pagar ${formatBRL(totalCents)} com cartão`;
+  return "Confirmar pedido";
+}
 
 // Só os campos da etapa atual precisam estar válidos para avançar; o servidor revalida tudo.
 function validFieldset(fieldset: HTMLFieldSetElement | null): boolean {
@@ -81,20 +89,30 @@ export function Checkout({ store }: { store: CheckoutStore }) {
   )
     .filter(([, , enabled]) => enabled)
     .map(([value, label]) => [value, label] as const);
-  const enabledPayments = (
+  // Pix online substitui a chave Pix manual (mesma regra do servidor).
+  const onlinePayments = (
+    [
+      ["pix_online", store.online.pix],
+      ["card_online", store.online.card],
+    ] as const
+  )
+    .filter(([, enabled]) => enabled)
+    .map(([value]) => value);
+  const offlinePayments = (
     [
       ["cash", store.paymentMethods.cash],
       ["card_on_delivery", store.paymentMethods.cardOnDelivery],
-      ["pix", store.paymentMethods.pixKey !== null],
+      ["pix", store.paymentMethods.pixKey !== null && !store.online.pix],
     ] as const
   )
     .filter(([, enabled]) => enabled)
     .map(([value]) => value);
 
   const [fulfillment, setFulfillment] = useState<Fulfillment>(fulfillments[0]?.[0] ?? "pickup");
-  const [payment, setPayment] = useState<PaymentMethod>(enabledPayments[0] ?? "cash");
-  const effectivePayment: PaymentMethod = fulfillment === "pickup" ? "on_pickup" : payment;
-  const payments = enabledPayments.map((value) => [value, paymentLabel(value, fulfillment)] as const);
+  const available: PaymentMethod[] = fulfillment === "pickup" ? ["on_pickup", ...onlinePayments] : [...onlinePayments, ...offlinePayments];
+  const [payment, setPayment] = useState<PaymentMethod | null>(null);
+  const effectivePayment: PaymentMethod = payment && available.includes(payment) ? payment : (available[0] ?? "cash");
+  const payments = available.map((value) => [value, paymentLabel(value, fulfillment)] as const);
   const [idempotencyKey] = useState(() => uuid());
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [error, setError] = useState<CheckoutError | null>(null);
@@ -166,7 +184,7 @@ export function Checkout({ store }: { store: CheckoutStore }) {
               }
             : null,
         tableLabel: fulfillment === "dine_in" ? text("tableLabel") || null : null,
-        payment: { method: effectivePayment, changeForCents },
+        payment: { method: effectivePayment, changeForCents, email: isOnlinePayment(effectivePayment) ? text("payerEmail") || null : null },
         notes: text("notes") || null,
         expectedTotalCents,
         website: text("website"),
@@ -198,6 +216,8 @@ export function Checkout({ store }: { store: CheckoutStore }) {
       const result = await placeOrderAction(store.slug, built.payload);
       if (result.ok) {
         cart.clear();
+        // Pago online: a tela do pedido é a tela de pagamento (QR do Pix ou formulário do cartão).
+        if (result.placed.payOnline) return router.replace(result.placed.trackingPath);
         setPlaced(result.placed);
         window.history.replaceState(null, "", window.location.pathname);
       } else {
@@ -310,7 +330,7 @@ export function Checkout({ store }: { store: CheckoutStore }) {
           ref={(element) => { fieldsets.current[3] = element; }}
           hidden={step !== 4}
           payments={payments}
-          payment={payment}
+          payment={effectivePayment}
           fulfillment={fulfillment}
           onPaymentChange={setPayment}
           pixKey={store.paymentMethods.pixKey}
@@ -354,7 +374,7 @@ export function Checkout({ store }: { store: CheckoutStore }) {
             </Button>
           ) : quote ? (
             <Button type="button" size="lg" className="flex-1" onClick={confirm} disabled={pending}>
-              Confirmar pedido
+              {confirmLabel(effectivePayment, quote.totalCents)}
             </Button>
           ) : (
             <Button type="button" size="lg" className="flex-1" onClick={review} disabled={pending || !cart.ready || store.closedMessage !== null}>

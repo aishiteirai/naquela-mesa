@@ -21,7 +21,11 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: "/convite/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] }];
+    return [
+      { source: "/convite/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
+      // O link do pedido é a credencial do cliente: não vaza no Referer para o SDK do Mercado Pago.
+      { source: "/:slug/pedido/:token", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
+    ];
   },
   turbopack: {
     rules: {

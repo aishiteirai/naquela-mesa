@@ -15,6 +15,8 @@ describe("toCheckoutError", () => {
     [new DomainError("PAYMENT_DISABLED"), "Essa forma de pagamento não está disponível. Escolha outra."],
     [new DomainError("NOT_FOUND"), "Loja não encontrada."],
     [new DomainError("INVALID_TRANSITION"), "Não foi possível enviar o pedido. Tente de novo."],
+    [new DomainError("INVALID_TRANSITION", { reason: "payment_expired" }), "O prazo para pagar acabou. Faça o pedido de novo."],
+    [new DomainError("PAYMENT_UNAVAILABLE"), "O pagamento online está fora do ar agora. Tente de novo em instantes ou escolha outra forma."],
   ])("%o", (error, message) => {
     expect(toCheckoutError(error)).toMatchObject({ code: error.code, message, fieldErrors: {} });
   });

@@ -317,7 +317,9 @@ export async function createOrder(
           tableLabel: input.fulfillment === "dine_in" ? input.tableLabel : null,
           paymentMethod: input.payment.method,
           // Pago online: fica invisível para a loja até o Mercado Pago aprovar (D4).
-          ...(isOnlinePayment(input.payment.method) ? { paymentStatus: "pending" as const, paymentDueAt: paymentDueAt(now) } : {}),
+          ...(isOnlinePayment(input.payment.method)
+            ? { paymentStatus: "pending" as const, paymentDueAt: paymentDueAt(now), payerEmail: input.payment.email }
+            : {}),
           changeForCents: input.payment.method === "cash" ? input.payment.changeForCents : null,
           notes: input.notes,
           subtotalCents: quote.subtotalCents,

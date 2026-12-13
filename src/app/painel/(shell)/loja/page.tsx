@@ -1,8 +1,10 @@
 import { Suspense, type ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getPaymentAccount, paymentsEnabled } from "@/modules/payments";
 import { getDeliveryZones } from "@/modules/stores";
 import { requireStoreAccess } from "@/app/painel/_lib/access";
 import { HoursEditor } from "./_components/hours-editor";
+import { OnlinePaymentSettings } from "./_components/online-payment-settings";
 import { OperationsForm } from "./_components/operations-form";
 import { ProfileForm } from "./_components/profile-form";
 import { SettingsTabs } from "./_components/settings-tabs";
@@ -25,7 +27,9 @@ function Section({ title, description, children }: { title: string; description?
 
 async function StoreSettings() {
   const { store } = await requireStoreAccess();
-  const zones = await getDeliveryZones(store.id);
+  // Pagamento online só aparece para loja liberada pelo super admin (D12).
+  const onlineAllowed = paymentsEnabled() && store.onlinePaymentsAllowed;
+  const [zones, account] = await Promise.all([getDeliveryZones(store.id), onlineAllowed ? getPaymentAccount(store.id) : null]);
 
   return (
     <SettingsTabs
@@ -59,6 +63,13 @@ async function StoreSettings() {
             <Section title="Entrega, retirada e pagamento">
               <OperationsForm features={store.features} rules={store.rules} paymentMethods={store.paymentMethods} />
             </Section>
+            {onlineAllowed && (
+              <Section title="Pagamento online" description="Pix e cartão pagos no próprio cardápio, pelo Mercado Pago.">
+                <OnlinePaymentSettings
+                  account={account && { status: account.status, label: account.label, pixEnabled: account.pixEnabled, cardEnabled: account.cardEnabled }}
+                />
+              </Section>
+            )}
             <Section title="Bairros atendidos">
               <ZonesEditor initialZones={zones} />
             </Section>

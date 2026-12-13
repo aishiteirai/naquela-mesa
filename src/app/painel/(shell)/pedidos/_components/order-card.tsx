@@ -108,6 +108,12 @@ export function OrderCard({ order, storeName, storeSlug, timezone, autoPrintOnAc
         <span className="flex items-center gap-1 text-[13px] text-muted-foreground">
           <BanknoteIcon className="size-3.5" aria-hidden="true" />
           {paymentLabel(order.paymentMethod, order.fulfillment)}
+          {order.paymentStatus === "approved" && (
+            <span data-testid="paid-online" className="ml-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+              Pago
+            </span>
+          )}
+          {order.paymentStatus === "refunded" && <span className="ml-1 text-[11px] font-semibold">· estornado</span>}
           {order.changeForCents ? ` · troco p/ ${formatBRL(order.changeForCents)}` : ""}
           {changeCents !== null && changeCents > 0 ? ` (levar ${formatBRL(changeCents)})` : ""}
         </span>
@@ -134,7 +140,7 @@ export function OrderCard({ order, storeName, storeSlug, timezone, autoPrintOnAc
             <MessageCircleIcon />
           </a>
         </Button>
-        {!isFinalStatus(order.status) && <CancelForm orderId={order.id} orderLabel={orderLabel} />}
+        {!isFinalStatus(order.status) && <CancelForm orderId={order.id} orderLabel={orderLabel} paidOnline={order.paymentStatus === "approved"} />}
       </div>
     </article>
   );

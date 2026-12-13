@@ -1,12 +1,12 @@
 "use server";
 
-import { updateTag } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { recordAudit } from "@/modules/audit";
 import { requireSuperAdmin, startImpersonation } from "@/modules/auth";
 import { createStoreFromTemplate } from "@/modules/onboarding";
-import { createStoreInvite, getStoreById, getStoreOwnerUserId, storeMenuTag } from "@/modules/stores";
+import { createStoreInvite, getStoreById, getStoreOwnerUserId, setOnlinePaymentsAllowed, storeMenuTag } from "@/modules/stores";
 import { appUrl } from "@/shared/env";
 import { actionError, type ActionState } from "@/app/_lib/action-state";
 
@@ -65,6 +65,28 @@ export async function newInviteLinkAction(_prev: AdminLinkState, form: FormData)
       details: { actorEmail: admin.email, storeName: store.name, storeSlug: store.slug },
     });
     return { status: "link", message: "Novo link gerado. Os anteriores deixaram de valer.", inviteUrl: inviteUrl(token) };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/** Libera ou bloqueia o pagamento online (Mercado Pago) da loja (D12). Bloquear esconde na hora do checkout. */
+export async function setOnlinePaymentsAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireSuperAdmin();
+  const storeId = z.uuid().safeParse(text(form, "storeId"));
+  if (!storeId.success) return { status: "error", message: "Loja inválida.", fieldErrors: {} };
+  const allowed = text(form, "allowed") === "1";
+  try {
+    const store = await setOnlinePaymentsAllowed(storeId.data, allowed);
+    updateTag(storeMenuTag(store.slug));
+    await recordAudit({
+      actorUserId: admin.id,
+      action: allowed ? "online_payments_allowed" : "online_payments_revoked",
+      storeId: storeId.data,
+      details: { actorEmail: admin.email, storeName: store.name, storeSlug: store.slug },
+    });
+    refresh();
+    return { status: "success", message: allowed ? "Pagamento online liberado." : "Pagamento online bloqueado." };
   } catch (error) {
     return actionError(error);
   }

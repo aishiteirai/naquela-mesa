@@ -15,6 +15,9 @@ export const RATE_LIMITS = {
   quoteByIp: { name: "quote-ip", limit: 60, windowSec: 60 },
   inviteByIp: { name: "invite-ip", limit: 10, windowSec: 600 },
   uploadByUser: { name: "upload-user", limit: 30, windowSec: 600 },
+  paymentByIp: { name: "payment-ip", limit: 20, windowSec: 600 },
+  paymentWebhookByIp: { name: "payment-webhook-ip", limit: 300, windowSec: 60 },
+  paymentConnectByUser: { name: "payment-connect-user", limit: 10, windowSec: 600 },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 /** Janela fixa em memória: só para desenvolvimento e testes (em serverless cada instância teria a sua). */

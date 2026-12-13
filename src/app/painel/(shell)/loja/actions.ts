@@ -1,6 +1,6 @@
 "use server";
 
-import { updateTag } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import {
   replaceDeliveryZones,
   replaceStoreHours,
@@ -11,6 +11,7 @@ import {
   type ManualStatus,
 } from "@/modules/stores";
 import { normalizeBrazilPhone } from "@/modules/orders";
+import { disconnectPaymentAccount, setPaymentAccountMethods } from "@/modules/payments";
 import { parseBRLToCents } from "@/shared/money";
 import { actionError, fieldError, success, type ActionState } from "@/app/_lib/action-state";
 import { requireStoreAccess } from "@/app/painel/_lib/access";
@@ -136,4 +137,24 @@ export async function saveZonesAction(_prev: ActionState, form: FormData): Promi
     zones.push({ neighborhood: String((row as { neighborhood?: unknown }).neighborhood ?? ""), feeCents: fee });
   }
   return mutate((storeId) => replaceDeliveryZones(storeId, zones), "Bairros salvos.");
+}
+
+/** A conta Mercado Pago não fica no cache do cardápio: recarrega a tela para mostrar o novo estado. */
+async function mutateAndRefresh(work: (storeId: string) => Promise<unknown>, message: string): Promise<ActionState> {
+  const state = await mutate(work, message);
+  if (state.status === "success") refresh();
+  return state;
+}
+
+export async function savePaymentMethodsAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  return mutateAndRefresh(
+    (storeId) => setPaymentAccountMethods(storeId, { pix: checked(form, "pixOnline"), card: checked(form, "cardOnline") }),
+    "Pagamento online salvo.",
+  );
+}
+
+export async function disconnectPaymentAccountAction(): Promise<ActionState> {
+  const { user } = await requireStoreAccess();
+  if (user.impersonatedBy) return { status: "error", message: "No acesso de suporte não dá para desconectar a conta de recebimento.", fieldErrors: {} };
+  return mutateAndRefresh((storeId) => disconnectPaymentAccount(storeId), "Conta Mercado Pago desconectada.");
 }
