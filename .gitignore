@@ -51,3 +51,6 @@ next-env.d.ts
 
 # brainstorm visual companion
 .superpowers/
+
+# Configuração local de testes (fora do repositório)
+.local/
