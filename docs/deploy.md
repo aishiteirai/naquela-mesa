@@ -60,12 +60,26 @@ A integração Upstash do Marketplace cria `KV_REST_API_URL` e `KV_REST_API_TOKE
 | `BLOB_STORE_ID` ou `BLOB_READ_WRITE_TOKEN` | Production e Preview | Vercel Blob: o store conectado ao projeto cria `BLOB_STORE_ID` e autentica por OIDC (sem token fixo); `BLOB_READ_WRITE_TOKEN` só é necessária fora da Vercel |
 | `SENTRY_DSN` | Production e Preview | Sentry (servidor) |
 | `NEXT_PUBLIC_SENTRY_DSN` | Production e Preview | Sentry (navegador; normalmente o mesmo DSN) |
+| `PAYMENTS_ENABLED` | Production e Preview | `1` liga o pagamento online na plataforma (opcional; sem ela, nenhuma loja vê o recurso) |
+| `MP_CLIENT_ID`, `MP_CLIENT_SECRET` | Production e Preview (com `PAYMENTS_ENABLED`) | aplicação no painel de desenvolvedores do Mercado Pago; Preview com credenciais de teste |
+| `MP_WEBHOOK_SECRET` | Production e Preview | "Assinatura secreta" das notificações (Webhooks) da aplicação; com ela, notificação sem assinatura válida é recusada |
+| `PAYMENT_TOKEN_KEY` | Production e Preview (com `PAYMENTS_ENABLED`) | `openssl rand -base64 32`; cifra os tokens das lojas. Valor diferente por ambiente e **nunca troque** depois de lojas conectadas (elas teriam de reconectar) |
 
 Em Preview, `BETTER_AUTH_URL` também é obrigatória pelo app; use a URL do preview.
 
 **Aviso:** **nunca** defina `E2E_DISABLE_RATE_LIMIT` na Vercel. Com `VERCEL_ENV=production`, o app se recusa a subir se ela existir, ou se faltarem `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` ou o Blob (`BLOB_STORE_ID` ou `BLOB_READ_WRITE_TOKEN`).
 
 O Sentry só é carregado quando `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` estão definidas. Para o ambiente do Sentry aparecer correto em preview, ative **"Automatically expose System Environment Variables"** na Vercel (para `NEXT_PUBLIC_VERCEL_ENV`).
+
+### Pagamento online (Mercado Pago)
+
+1. Em [Suas integrações](https://www.mercadopago.com.br/developers/panel/app), crie a aplicação "Pagamentos online" com OAuth ("Checkout Transparente"/Bricks).
+2. URL de redirecionamento: `https://<domínio>/api/pagamentos/mercadopago/callback` (uma por ambiente; precisa bater com `APP_URL`/`BETTER_AUTH_URL`).
+3. Webhooks: `https://<domínio>/api/pagamentos/mercadopago/webhook`, evento **Pagamentos**; copie a assinatura secreta para `MP_WEBHOOK_SECRET`.
+4. Defina as variáveis acima e `PAYMENTS_ENABLED=1`. Em `/admin`, libere a loja ("Pagamento online → Liberar"); o dono conecta a conta em **Configurações → Pedidos**.
+5. No Preview, homologue com usuários de teste do Mercado Pago (vendedor conecta, comprador paga).
+
+`MP_API_BASE_URL`/`MP_AUTH_BASE_URL` existem só para o Mercado Pago falso do E2E e são recusadas com `VERCEL_ENV=production`.
 
 ## 4. Primeiro deploy
 
@@ -115,6 +129,7 @@ Ele **apaga e recria** a loja `pizzaria-demo` e nada mais.
 
 - [ ] Upload de logo vai para o Blob (URL `*.public.blob.vercel-storage.com`).
 - [ ] Erro de teste aparece no Sentry.
+- [ ] (Com pagamento online) Loja liberada conecta o Mercado Pago; Pix de teste aprovado faz o pedido aparecer no painel com "Pago"; cancelar estorna.
 
 ## 9. Custos e limites
 
@@ -133,5 +148,6 @@ Ele **apaga e recria** a loja `pizzaria-demo` e nada mais.
 - **Limite por IP:** pode afetar muitos clientes atrás da mesma rede (CGNAT / Wi-Fi compartilhado); aceitável no MVP. Usa o primeiro item de `x-forwarded-for`. Na Vercel isso é seguro (a Vercel sobrescreve o cabeçalho); atrás de outro proxy ou em hospedagem própria seria falsificável.
 - **Upstash lento ou fora do ar:** as requisições passam (limite temporariamente desligado) e o erro é registrado em log ("rate limit indisponível"). Disponibilidade acima de rigor.
 - **Tamanho de corpo:** funções da Vercel aceitam corpos de até ~4,5 MB. O painel redimensiona imagens para no máximo 1200 px em WebP antes de enviar; só se bate nesse limite se o navegador não conseguir redimensionar (aparece um erro genérico).
+- **Pagamento online:** pedido Pix/cartão fica invisível para a loja até ser aprovado e vence em 15 min (cancelado sozinho). A confirmação chega pelo webhook ou pela consulta da tela do pedido e da fila do painel (não há cron). Pagamento aprovado depois de vencer é estornado sozinho.
 - **Upload:** imagens vão para o Vercel Blob (que precisa ser Public). Limpeza de órfãs e cota por loja ainda não existem.
 - **SSL do Postgres:** as URLs do Neon vêm com `sslmode=require`; o app troca para `sslmode=verify-full` ao conectar (o mesmo comportamento que o `pg` já aplicava), o que tira o aviso "SECURITY WARNING: The SSL modes 'prefer', 'require'…" dos logs.

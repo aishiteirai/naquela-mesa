@@ -189,7 +189,6 @@ Regra central: **o status do pagamento só muda depois de consultar o Mercado Pa
 | `MP_CLIENT_ID`, `MP_CLIENT_SECRET` | aplicação do Naquela Mesa no painel de desenvolvedores do Mercado Pago (OAuth) |
 | `MP_WEBHOOK_SECRET` | assinatura das notificações |
 | `PAYMENT_TOKEN_KEY` | cifra dos tokens (32 bytes base64) |
-| `CRON_SECRET` | protege o cron de expiração |
 
 Obrigatórias com `VERCEL_ENV=production` **somente se** o pagamento online estiver habilitado na plataforma (`PAYMENTS_ENABLED=1`). Sem isso, nenhuma loja vê o recurso, mesmo liberada, e nada muda. Com ele ligado, a liberação continua por loja (D12).
 
@@ -219,3 +218,15 @@ Decisão do dono: **API oficial da Meta**.
 **Fase 3 — pedido pelo chat.** Webhook de mensagens recebidas; o cliente manda "oi" e recebe o cardápio como **WhatsApp Flow** ou mensagens interativas (listas e botões), monta o pedido, escolhe entrega/retirada e paga com o Pix online deste spec. O pedido nasce com `channel = 'whatsapp'`, que já existe no modelo.
 
 Pontos a decidir na spec da Fase 2: quem paga a conta Meta (loja ou plataforma), aprovação de templates, verificação de empresa na Meta, e o que fazer com lojas que querem manter o número no app comum.
+
+## 14. Ajustes feitos na implementação
+
+- **Sem PKCE no OAuth:** o `state` é assinado (HMAC) e amarrado a loja, usuário e sessão, com validade de 10 min.
+- **Sem cron:** a expiração é preguiçosa: roda ao abrir a tela do pedido e na consulta de versão da fila do painel, que também consulta pagamentos pendentes (para funcionar sem webhook) e repete estornos que falharam.
+- **Sem rota `/api/pedidos/[token]/pagamento`:** a tela do pedido recarrega a cada 3 s com Pix pendente e consulta o Mercado Pago no máximo a cada 10 s por tentativa.
+- **Chaves Pix/Cartão** ficam em `store_payment_accounts` (não no jsonb da loja).
+- **Cartão é pago na tela do pedido:** o checkout cria o pedido e leva direto ao acompanhamento, que mostra o QR do Pix ou o Card Payment Brick (à vista), com nova tentativa e "Pagar com Pix". Um lugar só para o Brick.
+- **`orders.payer_email`:** e-mail do pagador guardado no pedido online (o Mercado Pago exige no Pix); nunca aparece no acompanhamento.
+- **Módulos:** `order_payments` e o ciclo de pagamento do pedido ficam no módulo `orders` (`online-payment.ts`); `payments` cuida de conta, OAuth, cliente HTTP, cripto e webhook.
+- **Referrer-Policy `no-referrer`** na tela do pedido: o token do link não vaza para o SDK do Mercado Pago.
+
